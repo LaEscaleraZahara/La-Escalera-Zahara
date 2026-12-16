@@ -80,5 +80,43 @@ class SiteRegressionTests(unittest.TestCase):
             self.assertIn(breakpoint, css)
         self.assertIn('overflow-wrap: break-word', css)
         self.assertIn('prefers-reduced-motion: reduce', css)
+    def test_no_duplicate_ids_and_interactive_sections(self):
+        from html.parser import HTMLParser
+        class IdListParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.all_ids = []
+            def handle_starttag(self, tag, attrs):
+                for k, v in attrs:
+                    if k == 'id': self.all_ids.append(v)
+        p = IdListParser(); p.feed(HTML)
+        dups = [x for x in set(p.all_ids) if p.all_ids.count(x) > 1]
+        self.assertEqual(dups, [], f'IDs duplicados: {dups}')
+        for required_id in ('hero-booking-bar', 'espacios', 'galeria', 'disponibilidad', 'availability-calendar', 'availability-calendar-next', 'reservas', 'contacto', 'ubicacion', 'entorno', 'informacion', 'faq'):
+            self.assertIn(required_id, p.all_ids)
+    def test_backend_api_and_ical_parser(self):
+        import json, os, sys
+        from wsgiref.util import setup_testing_defaults
+        sys.path.insert(0, str(ROOT))
+        os.environ['DISABLE_BACKGROUND_SYNC'] = '1'
+        from backend import app as backend_app
+        def call(path, method='GET'):
+            env = {}; setup_testing_defaults(env)
+            env['PATH_INFO'] = path; env['REQUEST_METHOD'] = method
+            st = []
+            body = b''.join(backend_app.application(env, lambda s, h: st.append(s)))
+            return st[0], body
+        s_health, b_health = call('/api/health')
+        self.assertTrue(s_health.startswith('200'))
+        self.assertTrue(json.loads(b_health)['ok'])
+        s_avail, b_avail = call('/api/availability')
+        self.assertTrue(s_avail.startswith('200'))
+        self.assertEqual(json.loads(b_avail)['status'], 'pending')
+        s_secret, _ = call('/.env')
+        self.assertTrue(s_secret.startswith('404'))
+        s_backend, _ = call('/backend/app.py')
+        self.assertTrue(s_backend.startswith('404'))
+        ics = b"BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:20261010\nDTEND;VALUE=DATE:20261013\nEND:VEVENT\nEND:VCALENDAR"
+        self.assertEqual(backend_app.parse_busy_intervals(ics), [{'start': '2026-10-10', 'end': '2026-10-13'}])
 
 if __name__ == '__main__': unittest.main(verbosity=2)
